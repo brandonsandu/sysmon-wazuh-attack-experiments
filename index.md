@@ -57,7 +57,7 @@ In my file, it was line 549.
 Compare-Object (Get-Content "$p.bak") (Get-Content $p)
 ```
 
-![Compare-Object output showing the single added T1030 TargetFilename rule](images/01-setup-compare-object.png)
+![Compare-Object output showing the single added T1030 TargetFilename rule](01-setup-compare-object.png)
 
 *The only difference from the backup is the new `T1030` rule.*
 
@@ -70,7 +70,7 @@ sysmon64.exe -c $p
 
 The first line prints nothing if the XML is valid. The second reports "Configuration file validated." and "Configuration updated."
 
-![sysmon64.exe output reporting that the configuration file was validated and updated](images/02-setup-config-updated.png)
+![sysmon64.exe output reporting that the configuration file was validated and updated](02-setup-config-updated.png)
 
 **Step 7. Confirm that Sysmon logged the change.**
 
@@ -78,7 +78,7 @@ The first line prints nothing if the XML is valid. The second reports "Configura
 Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Sysmon/Operational';Id=16} -MaxEvents 1 | Format-List TimeCreated, Message
 ```
 
-![Sysmon Event ID 16 showing the configuration state changed and the new configuration file hash](images/03-setup-event16.png)
+![Sysmon Event ID 16 showing the configuration state changed and the new configuration file hash](03-setup-event16.png)
 
 *Event ID 16 recorded the change at 3:19:11 PM with a new configuration hash (`D8201FB5…`, replacing `4E93C066…`).*
 
@@ -86,7 +86,7 @@ Wazuh was already collecting the Sysmon Operational channel from `ad01` (Sysmon 
 
 > **My mistake:** When I first tried to read the active rules with `sysmon64.exe -c | Select-String -Pattern "FileCreate"`, the search returned nothing. Sysmon prints that output on the error stream, so I merged it with `2>&1`. I then saved it with `Out-File`, and the file came out as spaced-out text that my searches could not match. The fix was to stop searching the dump and search the original XML config file directly, where the `FileCreate` rules were easy to find.
 
-![Beginning of the saved sysmon -c dump showing the config file path, version, and spaced-out characters](images/04-setup-mistake-dump.png)
+![Beginning of the saved sysmon -c dump showing the config file path, version, and spaced-out characters](04-setup-mistake-dump.png)
 
 *The start of the dump: it shows the config file path and Sysmon version, and the spaced-out text that made it unsearchable.*
 
@@ -115,25 +115,25 @@ I ran these commands on my domain controller (`ad01`), where the answers are esp
 
 `netstat -ano` listed every listening port and active connection with its owning process ID. The listening services (Kerberos, LDAP, DNS, SMB, RDP, WinRM) identified the machine as a domain controller, and ESTABLISHED entries showed an RDP session, a WinRM session, and the Wazuh agent's connection to the manager on port 1514.
 
-![netstat -ano output showing LISTENING and ESTABLISHED connections with the owning process ID in the last column](images/05-exp1-netstat.png)
+![netstat -ano output showing LISTENING and ESTABLISHED connections with the owning process ID in the last column](05-exp1-netstat.png)
 
 `tasklist` turned the IDs into names: PID 648 was `lsass.exe` (Kerberos and LDAP), and PID 780 was `svchost.exe` hosting `TermService` (Remote Desktop).
 
-![tasklist lookups showing lsass.exe for PID 648 and svchost.exe hosting TermService for PID 780](images/06-exp1-tasklist.png)
+![tasklist lookups showing lsass.exe for PID 648 and svchost.exe hosting TermService for PID 780](06-exp1-tasklist.png)
 
 `net use` and `net sessions` both returned "There are no entries in the list." `net sessions` only reports inbound SMB sessions, while the connections I had seen were RDP and WinRM, so each command shows a different slice of the machine's activity.
 
-![net use and net sessions in an elevated Command Prompt, both returning no entries](images/07-exp1-net-use-sessions.png)
+![net use and net sessions in an elevated Command Prompt, both returning no entries](07-exp1-net-use-sessions.png)
 
 ### What the logs captured
 
 Sysmon Event ID 1 recorded every command with its full command line, user, High integrity level, and parent process (`cmd.exe`). It also showed `net.exe` spawning `net1.exe`, a parent-child pattern defenders can alert on. Security Event 4688 recorded the commands I ran after enabling process creation auditing, including the command line.
 
-![Sysmon Event ID 1 for net1.exe launched by net.exe, showing the command line, High integrity level, and parent process](images/08-exp1-sysmon-event1.png)
+![Sysmon Event ID 1 for net1.exe launched by net.exe, showing the command line, High integrity level, and parent process](08-exp1-sysmon-event1.png)
 
 *Sysmon Event ID 1 for `net1.exe`, spawned by `net.exe` (parent command line: `net  sessions`), running at High integrity.*
 
-![Security Event 4688 for netstat.exe with the process command line netstat -ano and creator process cmd.exe](images/09-exp1-event4688.png)
+![Security Event 4688 for netstat.exe with the process command line netstat -ano and creator process cmd.exe](09-exp1-event4688.png)
 
 *Security Event 4688 for `NETSTAT.EXE`, created by `cmd.exe`, with the command line captured (`netstat -ano`). The account SID and domain are masked.*
 
@@ -143,17 +143,17 @@ Wazuh collected the Sysmon events from `ad01` about a second after they were gen
 
 `netstat` and `tasklist` appeared in Sysmon and Event Viewer but did not generate any Wazuh alert, because the default discovery rule only matches `net.exe`. Collecting a log and detecting the behavior are separate steps, and catching `netstat` would take a custom rule.
 
-![Wazuh Discover table of six rule 92031 alerts for net use, net sessions, and net1 sessions, all level 3](images/10-exp1-wazuh-rule92031.png)
+![Wazuh Discover table of six rule 92031 alerts for net use, net sessions, and net1 sessions, all level 3](10-exp1-wazuh-rule92031.png)
 
 *Rule 92031 ("Discovery activity executed", level 3) fired six times: four `net.exe` events (`net use` and `net sessions`, each run twice) and two `net1.exe` events launched by `net sessions`.*
 
-![Wazuh Discover search returning no results for netstat.exe and tasklist.exe](images/11-exp1-wazuh-no-results.png)
+![Wazuh Discover search returning no results for netstat.exe and tasklist.exe](11-exp1-wazuh-no-results.png)
 
 *Search `agent.name:"ad01" and data.win.eventdata.originalFileName:("netstat.exe" or "tasklist.exe")` over Dec 15, 00:00 to 00:30, which covers the whole test. No alerts were returned.*
 
 > **My mistake:** Partway through, I checked `auditpol` and found Process Creation set to "No Auditing," so Windows had not logged Event 4688 for my earlier commands, even though Sysmon had caught them all. I had assumed the Security log was recording. After enabling Success auditing, I reran the commands and the 4688 events appeared. I also ran `tasklist /FI "PID eq <PID>"` with the literal placeholder, and later pasted two commands onto one line. Sysmon logged both mistakes as faithfully as the real commands. The lesson: verify that each log source is on before an experiment, not after.
 
-![auditpol output showing Process Creation auditing set to Success](images/12-exp1-auditpol.png)
+![auditpol output showing Process Creation auditing set to Success](12-exp1-auditpol.png)
 
 *After the fix: Process Creation auditing set to Success.*
 
@@ -171,23 +171,23 @@ Attackers who steal data often break it into small pieces so that no single tran
 
 Run 1 started at 2:55:24 PM and finished at 2:59:08 PM. The five chunks were exactly 5,000,000 bytes each, and the rebuilt file was 25,000,000 bytes.
 
-![Directory listing of the original file, five 5,000,000-byte chunks, and the rebuilt file](images/13-exp2-run1-listing.png)
+![Directory listing of the original file, five 5,000,000-byte chunks, and the rebuilt file](13-exp2-run1-listing.png)
 
 *Run 1: the original file, five chunks, and the rebuilt file.*
 
-![Matching SHA-256 hashes for the original and rebuilt files in run 1](images/14-exp2-run1-hashes.png)
+![Matching SHA-256 hashes for the original and rebuilt files in run 1](14-exp2-run1-hashes.png)
 
 *Run 1: the hashes match (`F85EC01E…7B980E3`), so the file was rebuilt perfectly.*
 
 Then I looked for the activity in Sysmon (Event ID 11, file created). The only event was a PowerShell policy-test `.ps1` file at 2:55:15 PM. None of my `.bin` files appeared.
 
-![Sysmon Event ID 11 query showing only a PowerShell temp script and none of the T1030 files](images/15-exp2-run1-eid11.png)
+![Sysmon Event ID 11 query showing only a PowerShell temp script and none of the T1030 files](15-exp2-run1-eid11.png)
 
 *Run 1: Sysmon logged no file-creation events for `C:\Temp\T1030`.*
 
 **Why it was missing:** I searched the Sysmon config file for `.bin` and `\Temp\`. The community config has no `.bin` rule and no rule for `C:\Temp`, so Sysmon was working as configured. It just wasn't told to watch that folder.
 
-![Select-String results on the Sysmon XML showing no .bin rule](images/16-exp2-no-bin-rule.png)
+![Select-String results on the Sysmon XML showing no .bin rule](16-exp2-no-bin-rule.png)
 
 *The config contains no `.bin` rule and no rule covering my test folder.*
 
@@ -197,17 +197,17 @@ Then I looked for the activity in Sysmon (Event ID 11, file created). The only e
 
 I repeated the same commands from 3:20:52 PM to 3:23:17 PM.
 
-![Directory listing for run 2](images/17-exp2-run2-listing.png)
+![Directory listing for run 2](17-exp2-run2-listing.png)
 
 *Run 2: the same file layout.*
 
-![Matching SHA-256 hashes for the original and rebuilt files in run 2](images/18-exp2-run2-hashes.png)
+![Matching SHA-256 hashes for the original and rebuilt files in run 2](18-exp2-run2-hashes.png)
 
 *Run 2: the hashes match again (`36F18E22…CD68DBA`).*
 
 This time Sysmon logged seven Event ID 11 events: `T1030_random.bin` at 3:22:26 PM, the five chunks at 3:22:51 PM, and `rebuilt.bin` at 3:23:16 PM.
 
-![Sysmon Event ID 11 results listing seven file-creation events for the T1030 files](images/19-exp2-run2-eid11.png)
+![Sysmon Event ID 11 results listing seven file-creation events for the T1030 files](19-exp2-run2-eid11.png)
 
 *Run 2: all seven file creations were recorded by Sysmon.*
 
@@ -215,11 +215,11 @@ This time Sysmon logged seven Event ID 11 events: `T1030_random.bin` at 3:22:26 
 
 Nothing. I searched Wazuh Discover for `*T1030*` and for `data.win.system.eventID:11` over 15:00 to 15:30 on Dec 15, which covers the run. Both searches returned no results. The `wazuh-alerts-*` index only holds events that matched a detection rule, so the data was collected by Sysmon but no default Wazuh rule turned it into an alert.
 
-![Wazuh Discover search for T1030 with no results](images/20-exp2-wazuh-t1030.png)
+![Wazuh Discover search for T1030 with no results](20-exp2-wazuh-t1030.png)
 
 *Wazuh: no alerts matching `*T1030*`.*
 
-![Wazuh Discover search for Sysmon Event ID 11 with no results](images/21-exp2-wazuh-eid11.png)
+![Wazuh Discover search for Sysmon Event ID 11 with no results](21-exp2-wazuh-eid11.png)
 
 *Wazuh: no Event ID 11 alerts in the run's time window.*
 
@@ -242,7 +242,7 @@ Get-Volume | Select DriveLetter, FileSystemLabel, DriveType, Size
 
 The start time was 3:40:46 PM. The only volumes were `C:` (fixed), a System Reserved partition, and `D:` (an empty CD-ROM drive), so there was no removable drive to use.
 
-![Get-Volume output showing only a CD-ROM, a System Reserved partition and the C drive](images/22-exp3-volumes.png)
+![Get-Volume output showing only a CD-ROM, a System Reserved partition and the C drive](22-exp3-volumes.png)
 
 *No removable drive was present on `ad01`.*
 
@@ -262,7 +262,7 @@ Set-Content -Path C:\Temp\T1025\dp.txt -Value $dp -Encoding ASCII
 diskpart /s C:\Temp\T1025\dp.txt
 ```
 
-![DiskPart output reporting that the virtual disk was created, attached, partitioned, formatted and assigned a drive letter](images/23-exp3-diskpart.png)
+![DiskPart output reporting that the virtual disk was created, attached, partitioned, formatted and assigned a drive letter](23-exp3-diskpart.png)
 
 *DiskPart created and mounted the virtual disk without errors.*
 
@@ -275,7 +275,7 @@ Set-Content R:\Projects\budget.csv "item,cost`nlaptop,900"
 Get-ChildItem R:\ -Recurse
 ```
 
-![Directory listing of R: showing five confidential text files and a Projects folder with budget.csv](images/24-exp3-listing.png)
+![Directory listing of R: showing five confidential text files and a Projects folder with budget.csv](24-exp3-listing.png)
 
 *The simulated drive holds five small text files and one CSV, all created at 3:42 PM.*
 
@@ -295,7 +295,7 @@ Sysmon recorded the process activity (Event ID 1): `diskpart.exe` at 3:41:47 PM 
 Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Sysmon/Operational';Id=1;StartTime=$start} | Where-Object { $_.Message -match 'robocopy|diskpart' } | Select-Object TimeCreated, @{n='CommandLine';e={[regex]::Match($_.Message,'(?m)^\s*CommandLine: (.+)').Groups[1].Value.Trim()}} | Format-Table -AutoSize -Wrap
 ```
 
-![Sysmon Event ID 1 results listing the Robocopy and diskpart command lines](images/25-exp3-sysmon-event1.png)
+![Sysmon Event ID 1 results listing the Robocopy and diskpart command lines](25-exp3-sysmon-event1.png)
 
 *Sysmon captured both commands, including the `R:\` source and the staging folder in the robocopy command line.*
 
@@ -305,7 +305,7 @@ Sysmon also recorded ten file-creation events (Event ID 11): nine from `Robocopy
 Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Sysmon/Operational';Id=11;StartTime=$start} | Where-Object { $_.Message -match 'T1025' } | Select-Object TimeCreated, @{n='Process';e={[regex]::Match($_.Message,'Image: (.+)').Groups[1].Value.Trim()}}, @{n='Target';e={[regex]::Match($_.Message,'TargetFilename: (.+)').Groups[1].Value.Trim()}} | Format-Table -AutoSize -Wrap
 ```
 
-![Sysmon Event ID 11 results listing nine Robocopy file creations and one vds.exe creation of usbsim.vhd](images/26-exp3-sysmon-event11.png)
+![Sysmon Event ID 11 results listing nine Robocopy file creations and one vds.exe creation of usbsim.vhd](26-exp3-sysmon-event11.png)
 
 *Every copied file shows up as a file-creation event, along with the virtual disk file itself.*
 
@@ -315,19 +315,19 @@ Unlike Experiment #2, I did not have to change the Sysmon config this time. The 
 
 A search for `data.win.eventdata.commandLine:*T1025*` between 15:30 and 16:00 returned two hits: `diskpart.exe` at 15:41:48 and `Robocopy.exe` at 15:43:07. They came from Windows Security process-creation events (Event 4688), not from Sysmon, so they exist because I turned on process-creation auditing in Experiment #1.
 
-![Wazuh Discover showing two hits for the T1025 command-line search, with account details blacked out](images/27-exp3-wazuh-two-hits.png)
+![Wazuh Discover showing two hits for the T1025 command-line search, with account details blacked out](27-exp3-wazuh-two-hits.png)
 
 *Wazuh logged both commands as alerts. The account SID and domain name are blacked out.*
 
 When I opened the Robocopy alert, the rule was 67027, "A process was created.", level 3. That is a generic rule for any new process, so Wazuh recorded the activity but did not flag it as suspicious. I did not check the rule on the diskpart alert.
 
-![Wazuh alert fields showing rule 67027, A process was created, level 3](images/28-exp3-wazuh-rule.png)
+![Wazuh alert fields showing rule 67027, A process was created, level 3](28-exp3-wazuh-rule.png)
 
 *The rule behind the Robocopy alert: informational, level 3.*
 
 A search for `data.win.system.eventID:11` over the same window returned no results, so Wazuh did not turn any of the Sysmon file-creation events into alerts. This matches Experiment #2.
 
-![Wazuh Discover search for Sysmon Event ID 11 with no results](images/29-exp3-wazuh-eid11-none.png)
+![Wazuh Discover search for Sysmon Event ID 11 with no results](29-exp3-wazuh-eid11-none.png)
 
 *No Wazuh alerts for Sysmon file-creation events.*
 
